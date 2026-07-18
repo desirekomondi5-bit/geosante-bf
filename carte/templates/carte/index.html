@@ -1,0 +1,533 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>GéoSanté BF - Carte</title>
+    <link rel="stylesheet" href="{% static 'libs/maplibre-gl.css' %}">
+    <link rel="stylesheet" href="{% static 'libs/tailwind.css' %}">
+    <style>
+        html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; }
+        body { position: relative; background: #f7f7f7; }
+        #carte { width: 100%; height: 100dvh; min-height: 100dvh; }
+        #liste-stats .stat-item {
+            display: flex; justify-content: space-between; padding: 6px 4px;
+            border-bottom: 1px solid #eee; cursor: pointer; transition: background 0.2s ease;
+        }
+        #liste-stats .stat-item .province-name {
+            color: #1a1a1a; font-size: 14px; transition: color 0.2s ease, font-size 0.2s ease;
+        }
+        #liste-stats .stat-item.active { background: #fde9d9; }
+        #liste-stats .stat-item.active .province-name { color: #7b2d8e; font-size: 16px; font-weight: 700; }
+    </style>
+</head>
+<body>
+
+    <div x-data>
+        <button @click="$store.signalement.ouvert = !$store.signalement.ouvert" style="position: absolute; z-index: 10; top: 60px; margin: 10px; padding: 10px; background: white; border-radius: 5px; box-shadow: 0 2px 6px rgba(0,0,0,0.2); cursor: pointer;">
+            ➕ Signaler un établissement
+        </button>
+
+        <div x-show="$store.signalement.ouvert" @click.away="$store.signalement.ouvert = false" style="display:none; position: absolute; z-index: 20; top: 100px; margin: 10px; padding: 15px; background: white; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.2); width: 260px;">
+            <p style="margin:0 0 8px;">Cliquez sur la carte pour placer le point.</p>
+            <input x-model="$store.signalement.nom" type="text" placeholder="Nom de l'établissement" style="width:100%; margin-bottom:8px; padding:6px;">
+            <p style="font-size:12px; color:#666;" x-text="$store.signalement.lat ? `Position : ${$store.signalement.lat.toFixed(4)}, ${$store.signalement.lon.toFixed(4)}` : 'Aucune position choisie'"></p>
+            <button @click="envoyerSignalement(); $store.signalement.ouvert = false" style="background:#2a9d40; color:white; border:none; padding:8px; border-radius:5px; width:100%; cursor: pointer;">Envoyer</button>
+        </div>
+    </div>
+
+
+
+    <button onclick="localiserUtilisateur()" style="position: absolute; z-index: 10; margin: 10px; padding: 10px; background: white; border-radius: 5px; box-shadow: 0 2px 6px rgba(0,0,0,0.2); cursor: pointer;">
+        📍 Me localiser
+    </button>
+
+    {% if est_validateur %}
+    <button id="badge-validation" onclick="window.location.href='/validation/'" style="position: absolute; z-index: 10; top: 10px; right: 130px; padding: 10px; background: #e63946; color: white; border: none; border-radius: 5px; box-shadow: 0 2px 6px rgba(0,0,0,0.2); cursor: pointer; display:none;">
+        🔔 <span id="compteur-validation">0</span> à valider
+    </button>
+    {% elif est_authentifie %}
+    <button id="badge-mes-signalements" onclick="document.getElementById('panneau-mes-signalements').style.display='block'" style="position: absolute; z-index: 10; top: 10px; right: 130px; padding: 10px; background: #457b9d; color: white; border: none; border-radius: 5px; box-shadow: 0 2px 6px rgba(0,0,0,0.2); cursor: pointer;">
+        📋 Mes signalements
+    </button>
+
+    <div id="panneau-mes-signalements" style="display:none; position: absolute; z-index: 20; top: 60px; right: 130px; background: white; padding: 15px; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.2); width: 260px; max-height:60vh; overflow-y:auto;">
+        <h4 style="margin:0 0 10px;">Mes signalements</h4>
+        <button id="bouton-retour-carte" onclick="document.getElementById('panneau-mes-signalements').style.display='none'" style="display:block; width:100%; margin-bottom:10px; background:#457b9d; color:white; border:none; padding:8px 12px; border-radius:5px; cursor:pointer; text-align:left;">
+            ← Retour à la carte
+        </button>
+        <div id="liste-mes-signalements"></div>
+    </div>
+    {% endif %}
+
+    <button id="bouton-stats" style="position: absolute; z-index: 10; top: 10px; right: 10px; padding: 10px; background: white; border-radius: 5px; box-shadow: 0 2px 6px rgba(0,0,0,0.2); cursor: pointer;">
+        📊 Statistiques
+    </button>
+
+    <div id="panneau-stats" style="display: none; position: absolute; z-index: 10; top: 60px; right: 10px; background: white; padding: 15px; border-radius: 8px; max-height: 70vh; overflow-y: auto; width: 250px; box-shadow: 0 2px 6px rgba(0,0,0,0.2);">
+        <h3 style="margin: 0 0 10px 0; font-size: 16px; font-weight: bold;">Établissements par province</h3>
+        <div id="liste-stats"></div>
+    </div>
+
+    <button id="bouton-legende" style="position: absolute; z-index: 10; bottom: 18px; left: 10px; padding: 10px; background: white; border-radius: 5px; box-shadow: 0 2px 6px rgba(0,0,0,0.2); cursor: pointer;">
+        🗺️ Légende
+    </button>
+
+    <div id="legende" style="display: none; position: absolute; z-index: 10; bottom: 70px; left: 10px; background: white; padding: 10px; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.2); font-size: 13px; max-width: min(300px, calc(100vw - 20px)); max-height: 45vh; overflow-y: auto;">
+        <strong>Densité d'établissements par province</strong>
+        <div id="contenu-legende" style="margin-top: 8px;"></div>
+    </div>
+
+    <div id="carte"></div>
+
+    <script src="{% static 'libs/alpine.min.js' %}" defer></script>
+    <script src="{% static 'libs/maplibre-gl.js' %}"></script>
+
+    <script>
+    document.addEventListener('alpine:init', () => {
+        Alpine.store('signalement', {
+            ouvert: false, nom: '', lat: null, lon: null,
+            mode: 'CREATION', etablissementId: null,
+        });
+    });
+
+    const map = new maplibregl.Map({
+        container: 'carte',
+        style: 'https://api.maptiler.com/maps/positron/style.json?key={{ maptiler_key }}',
+        center: [-2, 12.5],
+        zoom: 5
+    });
+
+    function getCookie(nom) {
+        const valeur = document.cookie.match('(^|;)\\s*' + nom + '\\s*=\\s*([^;]+)');
+        return valeur ? valeur.pop() : '';
+    }
+
+    async function envoyerSignalement() {
+        const store = Alpine.store('signalement');
+        if (!store.nom) { alert('Veuillez renseigner un nom.'); return; }
+        if (store.mode === 'CREATION' && (!store.lat || !store.lon)) {
+            alert('Veuillez cliquer sur la carte pour choisir une position.');
+            return;
+        }
+
+        const donneesProposees = { nom: store.nom };
+        if (store.mode === 'CREATION') {
+            donneesProposees.localisation = `POINT(${store.lon} ${store.lat})`;
+        }
+
+        const corps = { type_action: store.mode, donnees_proposees: donneesProposees };
+        if (store.mode === 'MODIFICATION') corps.etablissement = store.etablissementId;
+
+        await fetch('/api/v1/contributions/', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCookie('csrftoken') },
+            body: JSON.stringify(corps)
+        });
+
+        store.nom = ''; store.lat = null; store.lon = null;
+        store.mode = 'CREATION'; store.etablissementId = null;
+        alert('Signalement envoyé, en attente de validation.');
+    }
+
+    let activeProvinceId = null;
+    let activeLegendClass = null;
+    let activeLegendItem = null;
+    let localisationMarker = null;
+    let localisationActive = false;
+    let burkinaBounds = null;
+    let statsParProvinceId = {};
+    const expressionRemplissageDefaut = ['match', ['get', 'classe_densite'], 1, '#d1e8f0', 2, '#7fb8d3', 3, '#3d7ea6', 4, '#1a4d6d', '#cccccc'];
+
+    function obtenirBboxGeojson(geojson) {
+        let minLon = Infinity, minLat = Infinity, maxLon = -Infinity, maxLat = -Infinity;
+        const parcourir = (value) => {
+            if (!value) return;
+            if (Array.isArray(value)) {
+                if (value.length >= 2 && typeof value[0] === 'number' && typeof value[1] === 'number') {
+                    const [lon, lat] = value;
+                    minLon = Math.min(minLon, lon); maxLon = Math.max(maxLon, lon);
+                    minLat = Math.min(minLat, lat); maxLat = Math.max(maxLat, lat);
+                } else { value.forEach(parcourir); }
+            }
+        };
+        if (!geojson) return [[minLon, minLat], [maxLon, maxLat]];
+        if (geojson.type === 'FeatureCollection') {
+            geojson.features.forEach((f) => parcourir(f.geometry?.coordinates));
+        } else if (geojson.type === 'Feature') {
+            parcourir(geojson.geometry?.coordinates);
+        }
+        return [[minLon, minLat], [maxLon, maxLat]];
+    }
+
+    function agrandirBbox(bbox, marge = 0.08) {
+        if (!bbox || !bbox[0] || !bbox[1]) return bbox;
+        const [[minLon, minLat], [maxLon, maxLat]] = bbox;
+        const deltaLon = (maxLon - minLon) * marge;
+        const deltaLat = (maxLat - minLat) * marge;
+        return [[minLon - deltaLon, minLat - deltaLat], [maxLon + deltaLon, maxLat + deltaLat]];
+    }
+
+    function tourner_bbox(geometry) {
+        return agrandirBbox(obtenirBboxGeojson({ type: 'Feature', geometry }), 0.08);
+    }
+
+    function afficherPointsNormaux() {
+        if (map.getLayer('points-etablissements')) map.setLayoutProperty('points-etablissements', 'visibility', 'visible');
+        if (map.getLayer('points-proximite')) map.setLayoutProperty('points-proximite', 'visibility', 'none');
+    }
+
+    function afficherPointsProximite() {
+        if (map.getLayer('points-etablissements')) map.setLayoutProperty('points-etablissements', 'visibility', 'none');
+        if (map.getLayer('points-proximite')) map.setLayoutProperty('points-proximite', 'visibility', 'visible');
+    }
+
+    function resetProvinceSelection() {
+        activeProvinceId = null;
+        document.querySelectorAll('#liste-stats .stat-item').forEach((l) => l.classList.remove('active'));
+        if (map.getLayer('labels-provinces')) {
+            map.setLayoutProperty('labels-provinces', 'text-size', 11);
+            map.setPaintProperty('labels-provinces', 'text-color', '#1a1a1a');
+            map.setPaintProperty('labels-provinces', 'text-halo-width', 1.5);
+        }
+        if (map.getLayer('points-etablissements')) {
+            map.setPaintProperty('points-etablissements', 'circle-color', '#e63946');
+            map.setPaintProperty('points-etablissements', 'circle-radius', 4);
+        }
+    }
+
+    function resetLegendSelection() {
+        activeLegendClass = null;
+        if (activeLegendItem) { activeLegendItem.style.background = 'transparent'; activeLegendItem = null; }
+        if (map.getLayer('remplissage-provinces')) {
+            map.setPaintProperty('remplissage-provinces', 'fill-color', expressionRemplissageDefaut);
+            map.setPaintProperty('remplissage-provinces', 'fill-opacity', 0.6);
+        }
+        if (map.getLayer('labels-provinces')) {
+            map.setLayoutProperty('labels-provinces', 'text-size', 11);
+            map.setPaintProperty('labels-provinces', 'text-color', '#1a1a1a');
+        }
+    }
+
+    function reinitialiserVue() {
+        resetProvinceSelection();
+        resetLegendSelection();
+        localisationActive = false;
+        if (localisationMarker) { localisationMarker.remove(); localisationMarker = null; }
+        afficherPointsNormaux();
+    }
+
+    function zoomSurBurkina() {
+        if (burkinaBounds) map.fitBounds(burkinaBounds, { padding: 20, animate: false, maxZoom: 7.5 });
+    }
+
+    document.getElementById('bouton-stats').addEventListener('click', (event) => {
+        event.stopPropagation();
+        const panneau = document.getElementById('panneau-stats');
+        const legende = document.getElementById('legende');
+        const afficher = panneau.style.display === 'none';
+        panneau.style.display = afficher ? 'block' : 'none';
+        if (afficher) legende.style.display = 'none';
+    });
+
+    document.getElementById('bouton-legende').addEventListener('click', (event) => {
+        event.stopPropagation();
+        const legende = document.getElementById('legende');
+        const panneauStats = document.getElementById('panneau-stats');
+        const afficher = legende.style.display === 'none';
+        legende.style.display = afficher ? 'block' : 'none';
+        if (afficher) { panneauStats.style.display = 'none'; reinitialiserVue(); zoomSurBurkina(); }
+    });
+
+    document.addEventListener('click', (event) => {
+        const panneauStats = document.getElementById('panneau-stats');
+        const legende = document.getElementById('legende');
+        const boutonStats = document.getElementById('bouton-stats');
+        const boutonLegende = document.getElementById('bouton-legende');
+        const clicDansStats = panneauStats.contains(event.target) || boutonStats.contains(event.target);
+        const clicDansLegende = legende.contains(event.target) || boutonLegende.contains(event.target);
+        if (!clicDansStats && panneauStats.style.display !== 'none') panneauStats.style.display = 'none';
+        if (!clicDansLegende && legende.style.display !== 'none') legende.style.display = 'none';
+    });
+
+    document.getElementById('panneau-stats').addEventListener('click', (e) => e.stopPropagation());
+    document.getElementById('legende').addEventListener('click', (e) => e.stopPropagation());
+
+    map.on('load', async () => {
+        const reponseStats = await fetch('/api/v1/provinces/statistiques/');
+        const stats = await reponseStats.json();
+
+        const classesParProvince = {};
+        statsParProvinceId = {};
+        stats.provinces.forEach((p) => {
+            classesParProvince[p.id] = p.classe_densite;
+            statsParProvinceId[p.id] = p;
+        });
+
+        const reponseProvinces = await fetch('/api/v1/provinces/?page_size=50');
+        const donneesProvinces = await reponseProvinces.json();
+        donneesProvinces.results.features.forEach((f) => { f.properties.classe_densite = classesParProvince[f.id]; });
+
+        burkinaBounds = obtenirBboxGeojson({ type: 'FeatureCollection', features: donneesProvinces.results.features });
+        map.fitBounds(burkinaBounds, { padding: 20, animate: false, maxZoom: 7.5 });
+
+        map.addSource('provinces', {
+            type: 'geojson',
+            data: { type: 'FeatureCollection', features: donneesProvinces.results.features }
+        });
+
+        map.addLayer({
+            id: 'remplissage-provinces', type: 'fill', source: 'provinces',
+            paint: { 'fill-color': expressionRemplissageDefaut, 'fill-opacity': 0.6 }
+        });
+
+        map.addLayer({
+            id: 'contours-provinces', type: 'line', source: 'provinces',
+            paint: { 'line-color': '#264653', 'line-width': 1 }
+        });
+
+        map.addLayer({
+            id: 'labels-provinces', type: 'symbol', source: 'provinces',
+            layout: { 'text-field': ['get', 'nom'], 'text-size': 11, 'text-font': ['Noto Sans Regular'] },
+            paint: { 'text-color': '#1a1a1a', 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 }
+        });
+
+        const seuils = stats.seuils;
+        const conteneurLegende = document.getElementById('contenu-legende');
+        const classesInfo = [
+            { classe: 1, couleur: '#d1e8f0', texte: `0 à ${seuils.q25} établissements` },
+            { classe: 2, couleur: '#7fb8d3', texte: `${seuils.q25} à ${seuils.q50} établissements` },
+            { classe: 3, couleur: '#3d7ea6', texte: `${seuils.q50} à ${seuils.q75} établissements` },
+            { classe: 4, couleur: '#1a4d6d', texte: `Plus de ${seuils.q75} établissements` }
+        ];
+
+        classesInfo.forEach((info) => {
+            const ligneClasse = document.createElement('div');
+            ligneClasse.style.cssText = 'display:flex;align-items:center;margin-bottom:4px;cursor:pointer;padding:3px;border-radius:4px;';
+            ligneClasse.innerHTML = `
+                <span style="width:16px;height:16px;background:${info.couleur};display:inline-block;margin-right:6px;border-radius:3px;"></span>
+                ${info.texte}
+            `;
+            ligneClasse.addEventListener('click', () => {
+                reinitialiserVue();
+                activeLegendClass = info.classe;
+                activeLegendItem = ligneClasse;
+                map.setPaintProperty('remplissage-provinces', 'fill-color', [
+                    'case', ['==', ['get', 'classe_densite'], info.classe], '#7b2d8e', expressionRemplissageDefaut
+                ]);
+                map.setPaintProperty('remplissage-provinces', 'fill-opacity', [
+                    'case', ['==', ['get', 'classe_densite'], info.classe], 0.9, 0.25
+                ]);
+                map.setLayoutProperty('labels-provinces', 'text-size', [
+                    'case', ['==', ['get', 'classe_densite'], info.classe], 15, 9
+                ]);
+                map.setPaintProperty('labels-provinces', 'text-color', [
+                    'case', ['==', ['get', 'classe_densite'], info.classe], '#7b2d8e', '#1a1a1a'
+                ]);
+                ligneClasse.style.background = '#f0f0f0';
+            });
+            conteneurLegende.appendChild(ligneClasse);
+        });
+
+        const conteneurListe = document.getElementById('liste-stats');
+        const featuresParId = {};
+        donneesProvinces.results.features.forEach((f) => { featuresParId[f.id] = f; });
+
+        stats.provinces
+            .slice()
+            .sort((a, b) => b.nombre_etablissements - a.nombre_etablissements)
+            .forEach((item) => {
+                const ligne = document.createElement('div');
+                ligne.className = 'stat-item';
+                ligne.innerHTML = `<span class="province-name">${item.province}</span><strong>${item.nombre_etablissements}</strong>`;
+
+                ligne.addEventListener('click', () => {
+                    const feature = featuresParId[item.id];
+                    if (!feature) return;
+
+                    reinitialiserVue();
+                    activeProvinceId = item.id;
+                    map.fitBounds(tourner_bbox(feature.geometry), { padding: 20, animate: true, maxZoom: 9 });
+
+                    if (map.getLayer('points-etablissements')) {
+                        map.setPaintProperty('points-etablissements', 'circle-color', [
+                            'case', ['==', ['get', 'province_id'], item.id], '#ffb703', '#e63946'
+                        ]);
+                        map.setPaintProperty('points-etablissements', 'circle-radius', [
+                            'case', ['==', ['get', 'province_id'], item.id], 8, 4
+                        ]);
+                    }
+
+                    map.setLayoutProperty('labels-provinces', 'text-size', ['case', ['==', ['get', 'id'], item.id], 18, 11]);
+                    map.setPaintProperty('labels-provinces', 'text-color', ['case', ['==', ['get', 'id'], item.id], '#7b2d8e', '#1a1a1a']);
+                    map.setPaintProperty('labels-provinces', 'text-halo-width', ['case', ['==', ['get', 'id'], item.id], 2.5, 1.5]);
+
+                    ligne.classList.add('active');
+                });
+
+                conteneurListe.appendChild(ligne);
+            });
+
+        map.addSource('etablissements', {
+            type: 'vector',
+            tiles: ['http://localhost:3000/etablissements_publies/{z}/{x}/{y}'],
+            minzoom: 0, maxzoom: 14
+        });
+        map.addLayer({
+            id: 'points-etablissements', type: 'circle', source: 'etablissements',
+            'source-layer': 'etablissements_publies',
+            paint: { 'circle-radius': 4, 'circle-color': '#e63946' }
+        });
+
+        map.addSource('etablissements-proximite', {
+            type: 'geojson',
+            data: { type: 'FeatureCollection', features: [] }
+        });
+        map.addLayer({
+            id: 'points-proximite', type: 'circle', source: 'etablissements-proximite',
+            layout: { visibility: 'none' },
+            paint: { 'circle-radius': 6, 'circle-color': '#ffb703' }
+        });
+
+        map.on('click', (e) => {
+            const store = Alpine.store('signalement');
+            if (store.ouvert) {
+                store.lat = e.lngLat.lat;
+                store.lon = e.lngLat.lng;
+                return;
+            }
+            const features = map.queryRenderedFeatures(e.point, {
+                layers: ['points-etablissements', 'points-proximite', 'remplissage-provinces']
+            });
+            if (features.length === 0 && (activeProvinceId || activeLegendClass || localisationActive)) {
+                reinitialiserVue();
+            }
+        });
+
+        map.on('click', 'remplissage-provinces', (e) => {
+            const feature = e.features[0];
+            const provinceId = feature.id ?? feature.properties.id;
+            const infoStats = statsParProvinceId[provinceId];
+            if (!infoStats) return;
+            new maplibregl.Popup()
+                .setLngLat(e.lngLat)
+                .setHTML(`
+                    <strong>${feature.properties.nom}</strong><br>
+                    Établissements : ${infoStats.nombre_etablissements}<br>
+                    Classe de densité : ${infoStats.classe_densite ?? 'Non disponible'}
+                `)
+                .addTo(map);
+        });
+
+        function ouvrirPopupEtablissement(e) {
+            const proprietes = e.features[0].properties;
+            const popup = new maplibregl.Popup()
+                .setLngLat(e.lngLat)
+                .setHTML(`
+                    <strong>${proprietes.nom}</strong><br>
+                    Type : ${proprietes.type_etablissement}<br>
+                    Statut : ${proprietes.statut}<br>
+                    <button style="margin-top:6px; padding:4px 8px; background:#457b9d; color:white; border:none; border-radius:4px; cursor:pointer;">
+                        Proposer une correction
+                    </button>
+                `)
+                .addTo(map);
+
+            const btn = popup.getElement().querySelector('button');
+            if (btn) {
+                btn.addEventListener('click', () => {
+                    const store = Alpine.store('signalement');
+                    store.mode = 'MODIFICATION';
+                    store.etablissementId = proprietes.id;
+                    store.nom = proprietes.nom;
+                    store.ouvert = true;
+                    popup.remove();
+                });
+            }
+        }
+
+        map.on('click', 'points-etablissements', ouvrirPopupEtablissement);
+        map.on('click', 'points-proximite', ouvrirPopupEtablissement);
+
+        map.on('mouseenter', 'remplissage-provinces', () => { map.getCanvas().style.cursor = 'pointer'; });
+        map.on('mouseleave', 'remplissage-provinces', () => { map.getCanvas().style.cursor = ''; });
+        map.on('mouseenter', 'points-etablissements', () => { map.getCanvas().style.cursor = 'pointer'; });
+        map.on('mouseleave', 'points-etablissements', () => { map.getCanvas().style.cursor = ''; });
+        map.on('mouseenter', 'points-proximite', () => { map.getCanvas().style.cursor = 'pointer'; });
+        map.on('mouseleave', 'points-proximite', () => { map.getCanvas().style.cursor = ''; });
+
+        {% if est_validateur %}
+        async function actualiserBadgeValidation() {
+            const reponse = await fetch('/api/v1/contributions/?statut=EN_ATTENTE');
+            const donnees = await reponse.json();
+            const badge = document.getElementById('badge-validation');
+            const compteur = document.getElementById('compteur-validation');
+            compteur.textContent = donnees.count;
+            badge.style.display = donnees.count > 0 ? 'block' : 'none';
+        }
+        actualiserBadgeValidation();
+        setInterval(actualiserBadgeValidation, 30000);
+        {% endif %}
+
+        {% if est_authentifie and not est_validateur %}
+        async function actualiserMesSignalements() {
+            const reponse = await fetch('/api/v1/contributions/?mes_contributions=true');
+            const donnees = await reponse.json();
+            const conteneur = document.getElementById('liste-mes-signalements');
+            conteneur.innerHTML = '';
+
+            const libelles = { EN_ATTENTE: '⏳ En attente', VALIDEE: '✅ Validée', REJETEE: '❌ Rejetée' };
+            const couleurs = { EN_ATTENTE: '#f0ad4e', VALIDEE: '#2a9d40', REJETEE: '#e63946' };
+
+            donnees.results.forEach((contribution) => {
+                const ligne = document.createElement('div');
+                ligne.style.cssText = 'padding:8px 0; border-bottom:1px solid #eee;';
+                ligne.innerHTML = `
+                    <strong>${contribution.donnees_proposees.nom || 'Sans nom'}</strong><br>
+                    <span style="color:${couleurs[contribution.statut]};">${libelles[contribution.statut]}</span>
+                `;
+                conteneur.appendChild(ligne);
+            });
+        }
+        actualiserMesSignalements();
+        setInterval(actualiserMesSignalements, 30000);
+        {% endif %}
+    });
+
+    function localiserUtilisateur() {
+        if (!navigator.geolocation) { alert('Géolocalisation non disponible dans votre navigateur.'); return; }
+
+        reinitialiserVue();
+
+        navigator.geolocation.getCurrentPosition(async (position) => {
+            const lat = position.coords.latitude;
+            const lon = position.coords.longitude;
+
+            if (localisationMarker) localisationMarker.remove();
+            localisationMarker = new maplibregl.Marker({ color: '#2a9d8f' }).setLngLat([lon, lat]).addTo(map);
+            map.flyTo({ center: [lon, lat], zoom: 13, speed: 1.4, curve: 1 });
+            localisationActive = true;
+
+            try {
+                const reponse = await fetch(`/api/v1/etablissements/?lat=${lat}&lon=${lon}&rayon=5000&page_size=100`);
+                if (!reponse.ok) throw new Error(`Erreur API ${reponse.status}`);
+                const donnees = await reponse.json();
+                const source = map.getSource('etablissements-proximite');
+                if (source) source.setData({ type: 'FeatureCollection', features: donnees.results.features });
+                afficherPointsProximite();
+            } catch (error) {
+                console.error('Impossible de charger les établissements proches :', error);
+                alert('Une erreur est survenue lors du chargement des établissements proches.');
+            }
+        }, (error) => {
+            console.error('Erreur de géolocalisation :', error);
+            let message = 'Impossible de récupérer votre position.';
+            if (error.code === error.PERMISSION_DENIED) message = 'Permission de géolocalisation refusée.';
+            else if (error.code === error.POSITION_UNAVAILABLE) message = 'Position introuvable.';
+            else if (error.code === error.TIMEOUT) message = 'La demande de localisation a expiré.';
+            alert(message);
+        }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
+    }
+    </script>
+</body>
+</html>

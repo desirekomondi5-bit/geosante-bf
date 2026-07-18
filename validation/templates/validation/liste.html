@@ -1,0 +1,85 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>GéoSanté BF - Validation des contributions</title>
+    <link rel="stylesheet" href="{% static 'libs/tailwind.css' %}">
+    <style>
+        body { font-family: sans-serif; margin: 20px; background: #f7f7f7; }
+        .carte-contribution {
+            background: white;
+            border-radius: 8px;
+            padding: 15px;
+            margin-bottom: 12px;
+            box-shadow: 0 1px 4px rgba(0,0,0,0.15);
+        }
+        .actions button {
+            margin-right: 8px;
+            padding: 8px 14px;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            color: white;
+        }
+        .btn-valider { background: #2a9d40; }
+        .btn-rejeter { background: #e63946; }
+    </style>
+</head>
+<body>
+    <button onclick="window.location.href='{% url 'carte' %}'" style="margin-bottom:20px; padding:10px 14px; background:#457b9d; color:white; border:none; border-radius:6px; cursor:pointer; box-shadow:0 2px 6px rgba(0,0,0,0.12);">
+        ← Retour à la carte
+    </button>
+    <h1>Contributions en attente de validation</h1>
+    <div id="liste-contributions"></div>
+
+    <script>
+    async function chargerContributions() {
+        const reponse = await fetch('/api/v1/contributions/?statut=EN_ATTENTE', {
+            headers: { 'X-Requested-With': 'XMLHttpRequest' }
+        });
+        const donnees = await reponse.json();
+        const conteneur = document.getElementById('liste-contributions');
+        conteneur.innerHTML = '';
+
+        donnees.results.forEach((contribution) => {
+            const carte = document.createElement('div');
+            carte.className = 'carte-contribution';
+            carte.innerHTML = `
+                <strong>Type :</strong> ${contribution.type_action}<br>
+                <strong>Données proposées :</strong> ${JSON.stringify(contribution.donnees_proposees)}<br>
+                <div class="actions" style="margin-top:10px;">
+                    <button class="btn-valider" onclick="valider(${contribution.id})">Valider</button>
+                    <button class="btn-rejeter" onclick="rejeter(${contribution.id})">Rejeter</button>
+                </div>
+            `;
+            conteneur.appendChild(carte);
+        });
+    }
+
+    function getCookie(nom) {
+        const valeur = document.cookie.match('(^|;)\\s*' + nom + '\\s*=\\s*([^;]+)');
+        return valeur ? valeur.pop() : '';
+    }
+
+    async function valider(id) {
+        await fetch(`/api/v1/contributions/${id}/valider/`, {
+            method: 'POST',
+            headers: { 'X-CSRFToken': getCookie('csrftoken') }
+        });
+        chargerContributions();
+    }
+
+    async function rejeter(id) {
+        await fetch(`/api/v1/contributions/${id}/rejeter/`, {
+            method: 'POST',
+            headers: { 'X-CSRFToken': getCookie('csrftoken'), 'Content-Type': 'application/json' },
+            body: JSON.stringify({ commentaire: 'Rejeté depuis interface' })
+        });
+        chargerContributions();
+    }
+
+    chargerContributions();
+    </script>
+</body>
+</html>

@@ -1,0 +1,35 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>GéoSanté BF - Inscription</title>
+    <link rel="stylesheet" href="{% static 'libs/tailwind.css' %}">
+    <style>
+        body { font-family: sans-serif; display: flex; justify-content: center; align-items: center; height: 100vh; background: #f7f7f7; margin: 0; }
+        .carte-form { background: white; padding: 30px; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.15); width: 320px; }
+        input { width: 100%; padding: 8px; margin-bottom: 12px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; }
+        button { width: 100%; padding: 10px; background: #2a9d40; color: white; border: none; border-radius: 5px; cursor: pointer; }
+        .erreur { color: #e63946; font-size: 13px; margin-bottom: 8px; }
+    </style>
+</head>
+<body>
+    <div class="carte-form">
+        <h2>Créer un compte</h2>
+        <form method="post">
+            {% csrf_token %}
+           {% for field in form %}
+                <label style="display:block; margin-bottom:4px; font-size:13px; color:#555;">{{ field.label }}</label>
+                {{ field }}
+                {% for error in field.errors %}
+                    <div class="erreur">{{ error }}</div>
+                {% endfor %}
+            {% endfor %}
+            <button type="submit">S'inscrire</button>
+        </form>
+        <p style="margin-top:15px; font-size:13px;">
+            Déjà un compte ? <a href="{% url 'login' %}">Se connecter</a>
+        </p>
+    </div>
+</body>
+</html>

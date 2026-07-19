@@ -1,6 +1,7 @@
 from rest_framework import viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from django.core.cache import cache
 from .models import Province, Region
 from .serializers import ProvinceSerializer, RegionSerializer
 
@@ -11,8 +12,11 @@ class ProvinceViewSet(viewsets.ReadOnlyModelViewSet):
 
     @action(detail=False, methods=['get'])
     def statistiques(self, request):
-        provinces = Province.objects.all()
+        resultat_cache = cache.get('statistiques_provinces')
+        if resultat_cache:
+            return Response(resultat_cache)
 
+        provinces = Province.objects.all()
         valeurs = sorted([p.nombre_etablissements() for p in provinces])
         n = len(valeurs)
 
@@ -45,12 +49,15 @@ class ProvinceViewSet(viewsets.ReadOnlyModelViewSet):
             for province in provinces
         ]
 
-        return Response({
+        resultat = {
             'seuils': {'q25': seuil_25, 'q50': seuil_50, 'q75': seuil_75},
             'provinces': donnees,
-        })
+        }
+
+        cache.set('statistiques_provinces', resultat, timeout=300)
+        return Response(resultat)
 
 
 class RegionViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = Region.objects.all()
-    serializer_class = RegionSerializer 
+    serializer_class = RegionSerializer
